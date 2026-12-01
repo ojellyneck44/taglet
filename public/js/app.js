@@ -482,6 +482,10 @@ function renderShelf() {
   save();
 }
 
+// Albums made only of online songs (YouTube/SoundCloud) expire 10 days after the latest import; any song the user added keeps the album.
+const LINK_TTL = 10 * 864e5;
+const expiresAt = (ts) => ts.length && ts.every((t) => t?.linkUrl) ? Math.max(...ts.map((t) => t.linkAt)) + LINK_TTL : null;
+
 function renderAlbum() {
   const a = albums.get(current.album);
   $("#album").hidden = !a;
@@ -503,6 +507,10 @@ function renderAlbum() {
   const stuck = a.trackIds.filter((id) => { const t = tracks.get(id); return t && t.linkUrl && !t.file && !t.cloud && !t.linkDownload?.active; }).length;
   $("#retryAll").hidden = !stuck;
   $("#retryAllLabel").textContent = stuck === 1 ? "Retry 1 failed download" : `Retry ${stuck} failed downloads`;
+  const expires = expiresAt(a.trackIds.map((id) => tracks.get(id)));
+  const days = Math.ceil((expires - Date.now()) / 864e5);
+  $("#expiryNote").hidden = !expires;
+  if (expires) $("#expiryNote").textContent = `Online songs only: Taglet ${days > 0 ? `removes this ${single ? "track" : "album"} in ${days} ${days === 1 ? "day" : "days"}` : `will remove this ${single ? "track" : "album"} the next time you open the app`}. To keep it, ${single ? "add your own audio file to it" : "add a song file of your own"}.`;
   $("#deleteLabel").textContent = a.shared ? "Leave" : single ? "Delete track" : "Delete album";
   $("#shareLabel").textContent = a.share ? "Shared" : "Share";
   $("#artBtn").setAttribute("aria-label", single ? "Change the track’s cover art" : "Change the album’s cover art");
@@ -2143,13 +2151,12 @@ async function restore() {
       r.onsuccess = () => { const c = r.result; if (c) { files.set(c.key, c.value); c.continue(); } };
     });
     deleted = state.deleted || {};
-    // Albums made only of online songs (YouTube/SoundCloud) expire after 10 days; any album with a song the user added themselves stays.
-    const LINK_TTL = 10 * 864e5, now = Date.now(), byId = new Map(state.tracks.map((t) => [t.id, t]));
+    const now = Date.now(), byId = new Map(state.tracks.map((t) => [t.id, t]));
     for (const t of state.tracks) if (t.linkUrl && !t.linkAt) t.linkAt = now;
     const before = state.albums.length;
     state.albums = state.albums.filter((a) => {
       const ts = a.trackIds.map((id) => byId.get(id)).filter(Boolean);
-      if (!ts.length || !ts.every((t) => t.linkUrl && now - t.linkAt > LINK_TTL)) return true;
+      if (!(now > (expiresAt(ts) ?? Infinity))) return true;
       deleted[a.id] = a.updatedAt || now;
       for (const t of ts) { byId.delete(t.id); if (t.fileId) idb("files", "readwrite", (s) => s.delete(t.fileId)).catch(() => {}); }
       return false;
