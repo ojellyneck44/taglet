@@ -297,10 +297,11 @@ function findBuild(file, info, skip) {
 
 /** Swap in new audio, keep every tag, the cover and the album position. Returns what's needed to undo. */
 function replaceAudio(t, file, info, newBuild = true) {
-  const prev = { cloud: t.cloud, file: t.file, fileId: t.fileId, fileName: t.fileName, codec: t.codec, sampleRate: t.sampleRate, duration: t.duration, build: t.build };
+  const prev = { linkUrl: t.linkUrl, linkAt: t.linkAt, cloud: t.cloud, file: t.file, fileId: t.fileId, fileName: t.fileName, codec: t.codec, sampleRate: t.sampleRate, duration: t.duration, build: t.build };
   Object.assign(t, { file, fileId: uid(), fileName: file.name, codec: info.codec, sampleRate: info.sampleRate, duration: info.duration, build: newBuild ? (t.build || 1) + 1 : t.build });
   // The account still holds the old audio: mark the new one as not uploaded so the next sync sends it.
   if (newBuild) { t.cloud = false; noCloud.delete(t.id); }
+  delete t.linkUrl; delete t.linkAt;
   const a = albums.get(t.albumId);
   if (!a.art && info.art) setArt(a, info.art);
   const p = $("#player");
@@ -499,6 +500,9 @@ function renderAlbum() {
   renderCheck(a);
   const single = singleAlbum(a);
   document.body.toggleAttribute("data-single", single);
+  const stuck = a.trackIds.filter((id) => { const t = tracks.get(id); return t && t.linkUrl && !t.file && !t.cloud && !t.linkDownload?.active; }).length;
+  $("#retryAll").hidden = !stuck;
+  $("#retryAllLabel").textContent = stuck === 1 ? "Retry 1 failed download" : `Retry ${stuck} failed downloads`;
   $("#deleteLabel").textContent = a.shared ? "Leave" : single ? "Delete track" : "Delete album";
   $("#shareLabel").textContent = a.share ? "Shared" : "Share";
   $("#artBtn").setAttribute("aria-label", single ? "Change the track’s cover art" : "Change the album’s cover art");
@@ -513,14 +517,18 @@ function renderTracks(a) {
     const multiDisc = a.trackIds.some((x) => (tracks.get(x).tags.disc || 1) > 1);
     const download = t.linkDownload;
     const percent = download ? Math.round(download.progress * 100) : 0;
+    const waiting = !t.tags.title && download?.status === "downloading";
+    const noAudio = (label, tip) => t.linkUrl
+      ? `<button class="no-audio" type="button" data-act="retryLink" title="${tip}">${label} · Retry</button>`
+      : `<span class="no-audio" title="${tip}">${label}</span>`;
     const playLabel = download?.status === "downloading" ? `Downloading ${t.tags.title || "song"}, ${percent}%` : `Play ${t.tags.title || "Untitled"}`;
     const playProgress = download?.status === "downloading" ? ` style="--download:${download.progress}" data-download="true" aria-busy="true"` : "";
     return `<li class="track" data-track-id="${id}" aria-current="${id === current.track}"${!player.paused && id === player.dataset.track ? ' data-playing="true"' : ""}>
       <button class="grip" type="button" aria-label="Move ${esc(t.tags.title)}. Use arrow keys.">${icon("grip")}</button>
       <button class="track-play" type="button" data-act="trackPlay" aria-label="${esc(playLabel)}"${playProgress}>${icon("play")}</button>
       <span class="num ${t.tags.track ? "" : "missing"}">${multiDisc ? `${t.tags.disc || 1}·` : ""}${t.tags.track || "?"}</span>
-      <button class="track-main" type="button"><strong>${esc(t.tags.title || "Untitled")}${t.build ? `<span class="build-tag">build ${t.build}</span>` : ""}</strong><small>${esc(joinArtists(t.tags.artists) || "No artist")}</small></button>
-      <span class="dur">${t.file || t.cloud ? fmtTime(t.duration) : download?.status === "downloading" ? `${percent}%` : download?.status === "error" ? `<span class="no-audio" title="The download failed after three attempts. Try the link again.">Download failed</span>` : `<span class="no-audio" title="Not uploaded yet. Add the file here to play or export it.">No audio here</span>`}</span>
+      <button class="track-main" type="button"><strong>${waiting ? `<span class="skeleton" aria-label="Loading title"></span>` : esc(t.tags.title || "Untitled")}${t.build ? `<span class="build-tag">build ${t.build}</span>` : ""}</strong><small>${waiting ? `<span class="skeleton short"></span>` : esc(joinArtists(t.tags.artists) || "No artist")}</small></button>
+      <span class="dur">${t.file || t.cloud ? fmtTime(t.duration) : download?.status === "downloading" ? `${percent}%` : download?.status === "error" ? noAudio("Download failed", "The download failed. Try it again.") : noAudio("No audio here", "Not downloaded yet. Add the file here to play or export it.")}</span>
       <button class="track-export" type="button" data-act="trackExport" aria-label="Export ${esc(t.tags.title || "Untitled")}">${icon("export")}</button>
       <span class="track-scrub-hit" role="slider" tabindex="0" aria-label="Scrub ${esc(t.tags.title || "Untitled")}" aria-valuemin="0" aria-valuemax="${Math.max(1, t.duration || 1)}" aria-valuenow="0" data-scrub="${id}"></span>
     </li>`;
@@ -760,6 +768,14 @@ const actions = {
   },
   qShuffle: () => { queue.toggleShuffle(); renderTransport(); },
   qRepeat: () => { queue.cycleRepeat(); renderTransport(); },
+  retryAll: () => {
+    const a = albums.get(current.album);
+    if (a) resumeLinkDownloads(a.trackIds);
+  },
+  retryLink: (btn) => {
+    const id = btn.closest(".track")?.dataset.trackId;
+    if (id) resumeLinkDownloads([id]);
+  },
   trackPlay: async (btn) => {
     const row = btn.closest(".track");
     const id = row?.dataset.trackId;
@@ -1203,6 +1219,8 @@ const LINK_ERRORS = {
   unavailable: "That song or playlist is private, removed, or not available.",
   too_long: "That’s longer than 20 minutes, which is more than a song link can bring in.",
   unsupported: "Paste a link to a YouTube video or playlist, or a SoundCloud track or set.",
+  busy: "Taglet’s server is busy with other downloads. Trying again shortly.",
+  failed: "The download didn’t work. Trying again shortly.",
 };
 
 document.addEventListener("submit", (e) => {
@@ -1220,7 +1238,9 @@ async function linkApi(path) {
   let msg = r ? await r.text().catch(() => "") : "";
   try { msg = LINK_ERRORS[JSON.parse(msg).error] || ""; } catch {}
   if (msg.startsWith("<")) msg = "";
-  throw new Error(msg || "Couldn’t get that link. Check you’re online and try again.");
+  const err = new Error(msg || "Couldn’t get that link. Check you’re online and try again.");
+  err.status = r?.status || 0;
+  throw err;
 }
 
 /** A thumbnail as { raw, blob }: the picture as the site has it, and a centred square JPEG of it. Or null. */
@@ -1243,7 +1263,13 @@ function splitLinkArtistTitle(title, artists, uploader) {
   if (!match) return null;
   const prefix = match[1].trim(), song = match[2].trim();
   if (!prefix || !song) return null;
-  return { artists: splitArtists(prefix), title: song };
+  const parts = splitArtists(prefix), known = (list) => (list || []).map((a) => String(a).toLowerCase());
+  const credited = known(artists), hit = (list, names) => list.some((p) => names.includes(p.toLowerCase()));
+  // "Title - Artist": the part after the dash is a credited artist (or the uploader) and the part before it isn't.
+  const tail = splitArtists(song), names = [...credited, ...known([uploader])];
+  if (!hit(parts, names) && hit(tail, names)) return { artists: tail, title: prefix };
+  if (credited.length && !hit(parts, credited)) return null;
+  return { artists: parts, title: song };
 }
 
 /** Tags for a song from a link. Artist/title prefixes are normalized, with the uploader as a fallback. */
@@ -1251,8 +1277,8 @@ function linkTags(m, pl, i, n, art) {
   let title = m.title || "", artists = m.artists?.length ? m.artists : [];
   const parsed = splitLinkArtistTitle(title, artists, m.uploader);
   if (parsed) { artists = parsed.artists; title = parsed.title; }
-  else if (!artists.length && m.uploader) artists = [m.uploader];
-  title = title.replace(/\s*[([](?:official\s+)?(?:music\s+|lyric\s+)?(?:video|audio|visuali[sz]er|lyrics?)[)\]]/gi, "").trim() || m.title;
+  else if (!artists.length && m.uploader && title.trim()) artists = [m.uploader];
+  title = title.replace(/\s*[([](?:official\s+)?(?:music\s+|lyric\s+)?(?:video|audio|visuali[sz]er|lyrics?)[)\]]/gi, "").trim() || m.title || "";
   return { title, artists, album: m.album || pl?.title || "", albumArtist: m.albumArtist || m.uploader || pl?.uploader || "", year: m.year || "", genre: m.genre || "",
     track: m.track || (pl ? i + 1 : 0), trackTotal: pl ? n : 0, art };
 }
@@ -1283,6 +1309,9 @@ async function importLink(raw, into) {
       const tags = linkTags(m, pl, i, list.length, cover?.blob || shared?.blob);
       const t = newTrack(null, { codec: "mp3", duration: e.duration || 0, fileName: `${safeName(tags.title || e.title || "Song")}.mp3`, tags });
       t.linkDownload = { status: "downloading", progress: 0 };
+      t.linkUrl = e.url;
+      t.linkAt = Date.now();
+      t.linkInit = { title: tags.title, artists: [...tags.artists] };
       album = placeTrack(t, { tags, art: cover?.blob || shared?.blob }, batch, into);
       jobs.push({ t, e, index: i });
     }
@@ -1298,17 +1327,8 @@ async function importLink(raw, into) {
     save();
     toast(`${jobs.length === 1 ? "1 song" : `${jobs.length} songs`} added from ${youtube ? "YouTube" : "SoundCloud"}; downloading audio…`);
 
-    const queue = [...jobs], failed = [];
-    const worker = async () => {
-      while (queue.length) {
-        const job = queue.shift();
-        if (!job) return;
-        const ok = await downloadLinkTrack(job.t, job.e, job.index, list.length);
-        if (!ok) failed.push(job.e.title || "A song");
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
-    if (failed.length) toast(`${failed.length} ${failed.length === 1 ? "song" : "songs"} could not be downloaded after three attempts.`, "err");
+    const failed = await runLinkJobs(jobs, list.length);
+    if (failed.length) toast(`${failed.length} ${failed.length === 1 ? "song" : "songs"} could not be downloaded. Tap Retry on ${failed.length === 1 ? "it" : "each one"}.`, "err");
     // YouTube thumbnails are wide, so the cover starts as the middle square; open the crop once audio is queued.
     const crop = shared || (list.length === 1 ? first : null);
     if (youtube && crop && album?.art && !hadArt) openCrop(crop.raw, album);
@@ -1340,9 +1360,55 @@ async function readLinkAudio(r, meta, onProgress) {
   return new File(chunks, `${safeName(meta.title || "Song")}.${meta.ext || "mp3"}`, { type: r.headers.get("Content-Type") || "audio/mpeg" });
 }
 
+const linkWait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Downloads two at a time (the server takes two anyway), then gives the failures one more pass after a pause. Resolves with the jobs that never came in. */
+async function runLinkJobs(jobs, total) {
+  let todo = jobs;
+  for (let pass = 0; pass < 2 && todo.length; pass++) {
+    if (pass) await linkWait(10000);
+    const queue = [...todo], failed = [];
+    const worker = async () => {
+      for (let job; (job = queue.shift());) if (!(await downloadLinkTrack(job.t, job.e, job.index, total))) failed.push(job);
+    };
+    await Promise.all([worker(), worker()]);
+    todo = failed.filter((j) => !j.t.linkDownload?.fatal);
+  }
+  return jobs.filter((j) => j.t.linkDownload?.status === "error");
+}
+
+/** Pick up link songs that have no audio yet (after a reload, or when Retry is tapped). */
+function resumeLinkDownloads(ids) {
+  const jobs = [];
+  for (const t of tracks.values()) {
+    if (t.file || t.cloud || !t.linkUrl || (ids && !ids.includes(t.id)) || t.linkDownload?.active) continue;
+    jobs.push({ t, e: { url: t.linkUrl, title: t.tags.title }, index: 0 });
+  }
+  if (!jobs.length) return;
+  busy++;
+  runLinkJobs(jobs, jobs.length)
+    .then((failed) => { if (failed.length) toast(`${failed.length} ${failed.length === 1 ? "song" : "songs"} still couldn’t be downloaded. Tap Retry to try again.`, "err"); })
+    .finally(() => { busy--; maybeReload(); });
+}
+
+/** Fill in the title and artist from the downloaded file's own details, unless the user already changed them. */
+function applyLinkMeta(t, entry, meta) {
+  const init = t.linkInit;
+  delete t.linkInit;
+  if (!init || !meta?.title) return;
+  if (t.tags.title !== init.title || joinArtists(t.tags.artists) !== joinArtists(init.artists)) return;
+  const n = linkTags({ ...entry, ...meta, uploader: meta.uploader || entry.uploader }, null, 0, 0, t.tags.art);
+  if (!n.title) return;
+  t.tags.title = n.title;
+  t.tags.artists = n.artists;
+  const a = albums.get(t.albumId);
+  if (a && a.trackIds.length === 1 && !a.title) a.title = n.title;
+}
+
 async function downloadLinkTrack(t, entry, index, total) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    t.linkDownload = { status: "downloading", progress: 0, attempt: attempt + 1 };
+  const ATTEMPTS = 5;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    t.linkDownload = { status: "downloading", progress: 0, attempt: attempt + 1, active: true };
     renderAlbum();
     try {
       const r = await linkApi(`/api/fetch/audio?url=${encodeURIComponent(entry.url)}`);
@@ -1356,20 +1422,26 @@ async function downloadLinkTrack(t, entry, index, total) {
         if (dur && !t.file) dur.textContent = `${Math.round(progress * 100)}%`;
       });
       Object.assign(t, { file, fileId: uid(), fileName: file.name, cloud: false, codec: meta.ext || "mp3", sampleRate: 44100, duration: meta.duration || t.duration });
+      applyLinkMeta(t, entry, meta);
       t.linkDownload = null;
       save();
       renderAlbum();
       return true;
     } catch (err) {
-      if (attempt === 2) {
-        t.linkDownload = { status: "error", progress: 0, message: err.message };
+      const fatal = [400, 404, 413].includes(err.status);
+      if (fatal || attempt === ATTEMPTS - 1) {
+        t.linkDownload = { status: "error", progress: 0, message: err.message, fatal };
+        save();
         renderAlbum();
         return false;
       }
+      const slow = err.status === 429 || err.status === 503;
+      await linkWait(Math.min(30000, (slow ? 6000 : 1500) * 2 ** attempt) + Math.random() * 1000);
     }
   }
   return false;
 }
+
 /** The album on screen, if the drop landed on it: anywhere but the welcome screen and the album list. */
 function openAlbumFor(target) {
   if (document.body.dataset.view === "welcome" || document.body.dataset.view === "shelf" || target?.closest?.("#shelf")) return null;
@@ -2071,6 +2143,19 @@ async function restore() {
       r.onsuccess = () => { const c = r.result; if (c) { files.set(c.key, c.value); c.continue(); } };
     });
     deleted = state.deleted || {};
+    // Albums made only of online songs (YouTube/SoundCloud) expire after 10 days; any album with a song the user added themselves stays.
+    const LINK_TTL = 10 * 864e5, now = Date.now(), byId = new Map(state.tracks.map((t) => [t.id, t]));
+    for (const t of state.tracks) if (t.linkUrl && !t.linkAt) t.linkAt = now;
+    const before = state.albums.length;
+    state.albums = state.albums.filter((a) => {
+      const ts = a.trackIds.map((id) => byId.get(id)).filter(Boolean);
+      if (!ts.length || !ts.every((t) => t.linkUrl && now - t.linkAt > LINK_TTL)) return true;
+      deleted[a.id] = a.updatedAt || now;
+      for (const t of ts) { byId.delete(t.id); if (t.fileId) idb("files", "readwrite", (s) => s.delete(t.fileId)).catch(() => {}); }
+      return false;
+    });
+    state.tracks = state.tracks.filter((t) => byId.has(t.id));
+    if (state.albums.length !== before) setTimeout(save, 500); // `restored` isn't set yet, so save once it is
     for (const t of state.tracks) tracks.set(t.id, { ...t, linkDownload: null, file: files.get(t.fileId) || null });
     for (const a of state.albums) {
       a.trackIds = a.trackIds.filter((id) => tracks.has(id));
@@ -2089,6 +2174,7 @@ async function restore() {
     renderAll();
     setView(wide.matches ? "album" : "shelf");
     if (migrated) saveNow();
+    setTimeout(() => resumeLinkDownloads(), 1500);
   } catch {}
 }
 // ---------------------------------------------------------------- account sync

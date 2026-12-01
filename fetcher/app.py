@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import urllib.parse
 
 import yt_dlp
@@ -21,7 +22,12 @@ app = Flask(__name__)
 HOSTS = re.compile(r"^(?:[a-z0-9-]+\.)*(youtube\.com|youtu\.be|soundcloud\.com)$")
 MAX_SECONDS = 20 * 60
 MAX_ENTRIES = 40
-BASE = {"quiet": True, "no_warnings": True, "noplaylist": True, "cachedir": False}
+BASE = {"quiet": True, "no_warnings": True, "noplaylist": True, "cachedir": False,
+        "retries": 5, "fragment_retries": 5, "extractor_retries": 3, "socket_timeout": 30}
+# Each song is a download plus a 320 kbps encode held in memory, so only a couple run at once on a small container;
+# the rest wait here (the app retries with backoff if the wait runs out).
+SLOTS = threading.BoundedSemaphore(2)
+SLOT_WAIT = 120
 TYPES = {"m4a": "audio/mp4", "mp3": "audio/mpeg", "webm": "audio/webm", "opus": "audio/ogg", "ogg": "audio/ogg"}
 
 
@@ -81,6 +87,15 @@ def audio():
     url = request.args.get("url", "")
     if not allowed(url):
         return jsonify(error="unsupported"), 400
+    if not SLOTS.acquire(timeout=SLOT_WAIT):
+        return jsonify(error="busy"), 503
+    try:
+        return _audio(url)
+    finally:
+        SLOTS.release()
+
+
+def _audio(url):
     tmp = tempfile.mkdtemp()
     try:
         opts = {**BASE, "format": "bestaudio/best", "outtmpl": f"{tmp}/a.%(ext)s",

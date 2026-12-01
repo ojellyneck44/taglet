@@ -148,7 +148,7 @@ textarea { min-height: 120px; resize: vertical; }
     <section class="sec"><h2>Use cases</h2><div class="list" id="planUse"></div></section>
     <section class="sec"><h2>Reddit communities</h2><div class="list" id="planComm"></div></section>
     <section class="sec"><h2>Notes</h2><div class="list" id="planNotes"></div></section>
-    <section class="sec"><h2>Schedule</h2><div class="card"><p class="small">8:55 AM drafts Reddit replies (up to 3). 11:20 AM, 3:20 PM and 7:20 PM each post one approved Reddit reply. 6:41 PM posts approved videos and one Pinterest pin. 9:20 AM checks whether there is something new to say on LinkedIn (every five days, skipped if nothing changed). Videos: one a day, Nov 12 to 18, rendered on the Mac.</p></div></section>
+    <section class="sec"><h2>Schedule</h2><div class="card"><p class="small">One routine runs four times a day. 9:30 AM drafts Reddit replies (up to 3) and checks whether there is something new for LinkedIn (every five days, skipped if nothing changed). 11:30 AM and 3:30 PM each post one approved Reddit reply. 6:30 PM publishes new videos to taglet.net, posts the approved videos and one Pinterest pin, then posts one more Reddit reply. Videos: one a day, Nov 12 to 18, rendered on the Mac.</p></div></section>
   </main>
 
   <main id="acctView" class="wrap" hidden>
@@ -292,8 +292,9 @@ function card(x) {
     if (x.status === "posted") add("Undo", () => write(x.id, { status: "approved", postedAt: null, postedUrl: null }), "ghost");
     if (x.status === "skipped") { add("Restore", () => write(x.id, { status: "draft" }, "Back in review")); add("Delete", () => { if (acts.dataset.confirm) posts.doc(x.id).delete().then(() => toast("Deleted"), () => toast("Couldn't delete. Try again.")); else { acts.dataset.confirm = "1"; acts.lastChild.textContent = "Tap again to delete"; } }, "ghost"); }
   }
-  const video = x.video ? el("div", { className: "vidbox" },
-    el("video", { className: "video", src: "/_blob/" + x.video, controls: true, playsInline: true, preload: "metadata", onloadedmetadata: (e) => { const v = e.target; if (v.videoWidth > v.videoHeight) v.classList.add("wide"); }, onerror: (e) => e.target.replaceWith(el("small", { textContent: "This video was removed. Add it again." })) }),
+  const file = !x.video && x.kind === "video" && /^[\w.-]+\.(mp4|webm)$/i.test(x.target || "") ? x.target : "";
+  const video = x.video || file ? el("div", { className: "vidbox" },
+    el("video", { className: "video", src: x.video ? "/_blob/" + x.video : "https://taglet.net/social/videos/" + file, controls: true, playsInline: true, preload: "metadata", onloadedmetadata: (e) => { const v = e.target; if (v.videoWidth > v.videoHeight) v.classList.add("wide"); }, onerror: (e) => e.target.replaceWith(el("small", { textContent: x.video ? "This video was removed. Add it again." : "This video isn't on taglet.net yet. Deploy it, or add it here." })) }),
     x.videoName ? el("small", { className: "small", textContent: x.videoName }) : null) : null;
   const image = x.image ? el("img", { className: "shot", src: "/_blob/" + x.image, alt: x.imageAlt || "", loading: "lazy", onerror: (e) => e.target.replaceWith(el("small", { textContent: "This picture was removed." })) }) : null;
   const when = x.status === "posted" && x.postedAt ? "Posted " + fmtDay(new Date(x.postedAt).toLocaleDateString("en-CA", { timeZone: TZ })) : x.when ? "For " + fmtDay(x.when) : null;

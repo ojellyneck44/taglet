@@ -2,3 +2,6 @@ node_modules/
 .wrangler/
 .dev.vars
 public/social/videos/
+
+# graphify
+graphify-out/

@@ -261,6 +261,7 @@ body.dragging:not([data-view="welcome"]) .dropveil { opacity: 1; }
 .row-link svg { width: 18px; height: 18px; color: var(--paper-3); flex: none; }
 .insp-foot { display: flex; justify-content: space-between; margin-top: var(--s6); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .insp-view[hidden] { display: none !important; }
+.album-tools .btn[hidden] { display: none !important; }
 
 /* ---------- sheets ---------- */
 .sheet { position: fixed; /* .glass sets relative, which would beat the modal dialog default */
@@ -639,3 +640,11 @@ body[data-shared] [data-act="share"], body[data-shared] [data-act="addMenu"], bo
 body[data-shared] [data-act="trackExport"], body[data-shared] [data-act="export"], body[data-shared] .check-tag, body[data-shared] .issues { display: none; }
 body[data-shared="view"] .grip, body[data-shared="view"] [data-act="renumber"] { display: none; }
 body[data-shared="view"] .art-edit, body[data-shared="view"] .art-empty { display: none; }
+
+button.no-audio { border: 0; cursor: pointer; font: inherit; }
+.skeleton { display: inline-block; width: 9em; max-width: 70%; height: .9em; border-radius: 4px; vertical-align: middle;
+  background: linear-gradient(90deg, color-mix(in srgb, currentColor 10%, transparent) 25%, color-mix(in srgb, currentColor 22%, transparent) 50%, color-mix(in srgb, currentColor 10%, transparent) 75%);
+  background-size: 200% 100%; animation: skeleton 1.2s linear infinite; }
+.skeleton.short { width: 6em; height: .75em; }
+@keyframes skeleton { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
