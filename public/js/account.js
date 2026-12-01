@@ -44,11 +44,11 @@ async function push({ audio = true } = {}) {
     await pushShared(); // changes made to albums other people shared with us
     if (!audio) return;
     // Then the audio, so every song plays on every device. The library goes first so the songs exist server-side.
-    for (const id of ui.pendingAudio()) {
+    for (const [id, fileId] of ui.pendingAudio()) {
       const file = await ui.cloudFile(id);
       if (!file) continue;
       const r = await fetch(`/api/account/audio/${id}`, { method: "PUT", credentials: "same-origin", body: file });
-      if (r.ok) ui.markCloud(id);
+      if (r.ok) ui.markCloud(id, fileId);
       else {
         if (r.status === 413 && !fullWarned) { fullWarned = true; ui.toast("Audio storage is full, so some songs stay on this device only.", "err"); }
         break; // full or rate-limited: stop here and retry on the next sync rather than hammering the server

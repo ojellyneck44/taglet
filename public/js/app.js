@@ -232,7 +232,7 @@ async function importAudio(audio, source, opts) {
     // An updated render of a song that's already tagged: hold it back and ask before replacing anything.
     const target = opts.target ? tracks.get(opts.target) : findBuild(file, info, addedNow);
     // A song synced from another device, waiting for its audio: attach it straight away, nothing to confirm.
-    if (target && !target.file) { replaceAudio(target, file, info, false); attached.push(target); touched.add(target.albumId); continue; }
+    if (target && !target.file && !target.cloud) { replaceAudio(target, file, info, false); attached.push(target); touched.add(target.albumId); continue; }
     if (target) { builds.push({ file, info, target: target.id }); continue; }
     const t = newTrack(file, info);
     addedNow.add(t.id);
@@ -270,7 +270,7 @@ async function importAudio(audio, source, opts) {
     buzz(12);
     toast(`New ${replaced.length === 1 ? "build" : "builds"} swapped in for ${replaced.length === 1 ? `“${replaced[0][0].tags.title}”` : `${replaced.length} songs`}. Tags, cover and order stay the same.`, "", {
       label: "Undo",
-      run: () => { for (const [t, prev] of replaced) Object.assign(t, prev); renderAll(); },
+      run: () => { for (const [t, prev] of replaced.reverse()) Object.assign(t, prev, { cloud: false }); renderAll(); },
     });
   } else if (added || touched.size) {
     buzz();
@@ -299,6 +299,8 @@ function findBuild(file, info, skip) {
 function replaceAudio(t, file, info, newBuild = true) {
   const prev = { cloud: t.cloud, file: t.file, fileId: t.fileId, fileName: t.fileName, codec: t.codec, sampleRate: t.sampleRate, duration: t.duration, build: t.build };
   Object.assign(t, { file, fileId: uid(), fileName: file.name, codec: info.codec, sampleRate: info.sampleRate, duration: info.duration, build: newBuild ? (t.build || 1) + 1 : t.build });
+  // The account still holds the old audio: mark the new one as not uploaded so the next sync sends it.
+  if (newBuild) { t.cloud = false; noCloud.delete(t.id); }
   const a = albums.get(t.albumId);
   if (!a.art && info.art) setArt(a, info.art);
   const p = $("#player");
@@ -2145,6 +2147,8 @@ async function applyLibrary(remote, covers) {
     if (L && (L.updatedAt || 0) >= R.updatedAt) continue;
     for (const rt of (remote.tracks || []).filter((t) => t.albumId === R.id)) {
       const lt = tracks.get(rt.id);
+      // A newer build elsewhere makes this device's copy stale: drop it, so playback and export use the account's.
+      if (lt?.file && (rt.build || 1) > (lt.build || 1)) Object.assign(lt, { file: null, fileId: uid() });
       if (lt) Object.assign(lt, { tags: rt.tags, build: rt.build, albumId: R.id }, lt.file ? {} : { cloud: !!rt.audio, fileName: rt.fileName, codec: rt.codec, sampleRate: rt.sampleRate, duration: rt.duration });
       else tracks.set(rt.id, { ...rt, cloud: !!rt.audio, fileId: uid(), file: null }); // tags only, until the audio is added here
     }
@@ -2290,9 +2294,10 @@ restore().finally(() => {
     if (j && /^[0-9a-f]{48}$/.test(j)) { joinStore.set(j); history.replaceState(null, "", location.pathname + location.hash); }
   }
   initAccount({ openSheet, toast, icon, getLibrary, applyLibrary, applyShared, sharedEdits, markSharedPushed,
-    pendingAudio: () => [...tracks.values()].filter((t) => t.file && !t.cloud && !noCloud.has(t.id)).map((t) => t.id),
+    pendingAudio: () => [...tracks.values()].filter((t) => t.file && !t.cloud && !t.ownerId && !noCloud.has(t.id)).map((t) => [t.id, t.fileId]),
     cloudFile,
-    markCloud: (id) => { const t = tracks.get(id); if (t) { t.cloud = true; save(); } }, coverBlob: (id) => albums.get(id)?.art?.blob || null })
+    markCloud: (id, fileId) => { const t = tracks.get(id); if (t?.fileId === fileId) { t.cloud = true; save(); } }, // not if a newer build arrived mid-upload
+    coverBlob: (id) => albums.get(id)?.art?.blob || null })
     .then(() => { if (joinStore.get() && !currentUser() && accountAvailable()) { toast("Sign in to join the album you were invited to."); openAccount(); } });
 });
 

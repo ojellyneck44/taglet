@@ -333,7 +333,9 @@ export async function writeLibrary(env, user, input) {
   const updatedAt = Date.now();
   const db = await authDb(env);
   const keep = data.albums.map((a) => a.cover).filter(Boolean);
-  await dropAudio(env, user, new Set(data.tracks.map((t) => t.id)));
+  // A song with a newer build loses its stored audio here, so no device can fetch the old one while the new one uploads.
+  const had = new Map((before ? JSON.parse(before.data).tracks || [] : []).map((t) => [t.id, t.build || 1]));
+  await dropAudio(env, user, new Set(data.tracks.filter((t) => !((t.build || 1) > (had.get(t.id) ?? Infinity))).map((t) => t.id)));
   await db.batch([
     db.prepare("INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)").bind(user.id, text, updatedAt),
     // Covers no album points at any more are dropped.
