@@ -495,6 +495,9 @@ function renderAlbum() {
     if (input.type === "checkbox") input.checked = !!v;
     else if (document.activeElement !== input) input.value = v ?? "";
   }
+  const single = singleAlbum(a);
+  document.body.toggleAttribute("data-single", single);
+  syncSingleHead(a);
   fitAll();
   const art = $("#artImg");
   if (a.art) art.src = a.art.url; else art.removeAttribute("src");
@@ -502,8 +505,6 @@ function renderAlbum() {
   setAmbient(a.art?.url);
   renderTracks(a);
   renderCheck(a);
-  const single = singleAlbum(a);
-  document.body.toggleAttribute("data-single", single);
   const stuck = a.trackIds.filter((id) => { const t = tracks.get(id); return t && t.linkUrl && !t.file && !t.cloud && !t.linkDownload?.active; }).length;
   $("#retryAll").hidden = !stuck;
   $("#retryAllLabel").textContent = stuck === 1 ? "Retry 1 failed download" : `Retry ${stuck} failed downloads`;
@@ -516,6 +517,21 @@ function renderAlbum() {
   $("#artBtn").setAttribute("aria-label", single ? "Change the track’s cover art" : "Change the album’s cover art");
   $("#backToAlbum").textContent = a.title || "Album";
   renderAccess(a);
+}
+
+/** A single's header holds the same title and artist fields as an album's, but they edit the song itself. */
+function syncSingleHead(a) {
+  const single = singleAlbum(a), title = $("#fAlbum"), artist = $('[data-album="albumArtist"]');
+  const label = single ? "Track title" : "Album title";
+  title.placeholder = label;
+  $("#albumTitleLabel").textContent = label;
+  $("span", artist.closest(".field")).textContent = single ? "Artist" : "Album artist";
+  artist.placeholder = single ? "Who the song is by" : "Who the album is by";
+  $("#tracksTitle").textContent = single ? "Track" : "Tracks";
+  if (!single) return;
+  const t = tracks.get(a.trackIds[0]);
+  if (document.activeElement !== title) title.value = t.tags.title || "";
+  if (document.activeElement !== artist) artist.value = t.tags.artists[0] || "";
 }
 
 function renderTracks(a) {
@@ -619,7 +635,17 @@ document.addEventListener("input", (e) => {
   const el = e.target;
   if (el.matches("textarea.autosize")) { if (/\n/.test(el.value)) el.value = el.value.replace(/\s*\n+\s*/g, " "); fitText(el); }
   const a = albums.get(current.album), t = tracks.get(current.track);
-  if (el.dataset.album && a) {
+  if (el.dataset.album && a && singleAlbum(a) && (el.dataset.album === "title" || el.dataset.album === "albumArtist")) {
+    const s = tracks.get(a.trackIds[0]);
+    if (el.dataset.album === "title") {
+      if (!a.title || a.title === s.tags.title) a.title = el.value;
+      s.tags.title = el.value;
+    } else {
+      if (!a.albumArtist || a.albumArtist === (s.tags.artists[0] || "")) a.albumArtist = el.value;
+      s.tags.artists = [el.value, ...s.tags.artists.slice(1)];
+    }
+    renderTracks(a); renderInspector();
+  } else if (el.dataset.album && a) {
     const key = el.dataset.album;
     a[key] = el.type === "checkbox" ? el.checked : key === "year" ? el.value.replace(/\D/g, "").slice(0, 4) : el.value;
     if (key === "year" && el.value !== a.year) el.value = a.year;
@@ -640,7 +666,7 @@ document.addEventListener("input", (e) => {
     $("#artistPreview").textContent = joinArtists(list) || "no artist";
     const row = $(`.track[data-track-id="${t.id}"] small`); if (row) row.textContent = joinArtists(list) || "No artist";
   }
-  if (singleAlbum(a)) { renderCheck(a); renderShelf(); }
+  if (singleAlbum(a)) { syncSingleHead(a); renderCheck(a); renderShelf(); }
   save();
 });
 
@@ -809,7 +835,7 @@ const actions = {
   tint: (btn) => { const m = $("#tintMenu"); m.hidden = !m.hidden; btn.setAttribute("aria-expanded", String(!m.hidden)); if (!m.hidden) $("a", m).focus({ focusVisible: false }); },
   copyLink: async (btn) => { try { await navigator.clipboard.writeText(linkURL()); confirmCopied(btn); } catch { toast("Couldn’t copy. Type the code instead.", "err"); } },
   sendPick: () => $("#pickSend").click(),
-  sendExports: () => sendFiles(lastExports.map((x) => new File([x.bytes], x.name.split("/").pop(), { type: "audio/mpeg" }))),
+  sendExports: () => sendFiles(lastExports.map((x) => new File([x.bytes], x.name.split("/").pop(), { type: x.type }))),
   exportZip: () => runExport("zip"),
   exportEach: () => runExport("each"),
   retryEngine: () => { const f = retryFiles; retryFiles = null; if (f) addFiles(f); },
@@ -1616,7 +1642,7 @@ function openExport() {
   $("#exportSetup").hidden = false; $("#exportActions").hidden = false; $("#exportList").hidden = true; $("#exportDone").hidden = true;
   $('[data-act="exportZip"]').hidden = single;
   const each = $('[data-act="exportEach"]');
-  each.textContent = isTouch && navigator.canShare ? "Save to Files" : single ? "Save MP3" : "Save one by one";
+  each.textContent = isTouch && navigator.canShare ? "Save to Files" : single ? "Save file" : "Save one by one";
   each.className = `btn ${single ? "primary" : "ghost"}`;
   trimNote();
   openSheet($("#exportDialog"));
@@ -1625,6 +1651,9 @@ $("#exportDialog").addEventListener("close", () => { exportOnlyTrack = null; });
 
 /** What trimming costs for the songs about to be exported: only MP3 sources lose anything, because they get encoded twice. */
 function trimNote() {
+  const original = $('input[name="quality"]:checked').value === "original";
+  $("#trimSilence").disabled = original;
+  if (original) { $("#trimSilence").checked = false; $("#trimNote").textContent = "Not available for original files."; return; }
   const a = albums.get(current.album);
   const scopeAll = $('input[name="scope"][value="all"]').checked && !$("#scope").hidden;
   const list = scopeAll ? [...tracks.values()] : a.trackIds.map((id) => tracks.get(id));
@@ -1633,7 +1662,7 @@ function trimNote() {
     ? "Costs nothing here: these are encoded once either way."
     : `${mp3s === list.length ? (list.length === 1 ? "This MP3 is" : "These MP3s are") : `${mp3s} MP3s are`} re-encoded once if you trim: very hard to hear, but not lossless.`;
 }
-document.addEventListener("change", (e) => { if (e.target.name === "scope") trimNote(); });
+document.addEventListener("change", (e) => { if (e.target.name === "scope" || e.target.name === "quality") trimNote(); });
 
 function tagsFor(t) {
   const a = albums.get(t.albumId);
@@ -1671,14 +1700,17 @@ async function runExport(mode) {
     const tags = tagsFor(t);
     $(".muted", row).textContent = "Fetching audio";
     if (!(await ensureFile(t))) { failed++; row.classList.add("err"); $(".muted", row).textContent = "No audio for this song yet"; continue; }
-    $(".muted", row).textContent = t.codec === "mp3" && !opts.trimSilence ? "Re-tagging" : "Converting";
+    const original = opts.quality === "original";
+    $(".muted", row).textContent = original ? "Copying" : t.codec === "mp3" && !opts.trimSilence ? "Re-tagging" : "Converting";
     try {
-      const res = await render(t, tags, a.art?.bytes ? { bytes: a.art.bytes, mime: "image/jpeg" } : null, opts, (p) => row.style.setProperty("--p", p));
+      const res = original ? { bytes: new Uint8Array(await t.file.arrayBuffer()) }
+        : await render(t, tags, a.art?.bytes ? { bytes: a.art.bytes, mime: "image/jpeg" } : null, opts, (p) => row.style.setProperty("--p", p));
+      const ext = original ? (t.file.name.match(/\.(\w+)$/)?.[1] || t.codec || "mp3").toLowerCase() : "mp3";
       row.style.setProperty("--p", 1);
-      $(".muted", row).textContent = `${(res.bytes.length / 1048576).toFixed(1)} MB`;
+      $(".muted", row).textContent = `${original ? `${ext.toUpperCase()} · ` : ""}${(res.bytes.length / 1048576).toFixed(1)} MB`;
       const folder = safeName(`${a.albumArtist ? a.albumArtist + " - " : ""}${a.title}`);
       const num = `${tags.discTotal > 1 ? `${tags.disc}-` : ""}${String(tags.track || 0).padStart(2, "0")}`;
-      out.push({ name: `${folder}/${num} ${safeName(t.tags.title)}.mp3`, bytes: res.bytes });
+      out.push({ name: `${folder}/${num} ${safeName(t.tags.title)}.${ext}`, bytes: res.bytes, type: original ? t.file.type || "application/octet-stream" : "audio/mpeg" });
     } catch (err) {
       failed++;
       row.classList.add("err");
@@ -1694,7 +1726,7 @@ async function runExport(mode) {
     const label = safeName(names.length <= 2 ? names.join(" + ") : `${names[0]} and ${names.length - 1} more`);
     download(new Blob(zipParts(out), { type: "application/zip" }), `${label}.zip`);
   } else {
-    const files = out.map((x) => new File([x.bytes], x.name.split("/").pop(), { type: "audio/mpeg" }));
+    const files = out.map((x) => new File([x.bytes], x.name.split("/").pop(), { type: x.type }));
     if (isTouch && navigator.canShare?.({ files })) {
       try { await navigator.share({ files }); } catch (err) { if (err.name !== "AbortError") files.forEach((f) => download(f, f.name)); }
     } else {

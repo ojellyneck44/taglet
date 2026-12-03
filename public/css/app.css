@@ -457,17 +457,16 @@ input[type="range"] { flex: 1; accent-color: var(--accent); height: 44px; }
 }
 
 /* ---------- single: one song, so everything says "track" and there's no album-only UI ---------- */
-body[data-single] .album-title,
-body[data-single] .field:has([data-album="albumArtist"]),
 body[data-single] .switch:has([data-album="compilation"]),
-body[data-single] .tracks-head,
 body[data-single] .play-modes,
-body[data-single] .tracks,
+body[data-single] [data-act="renumber"],
+body[data-single] .field:has([data-track="title"]),
 body[data-single] .field:has([data-track="track"]),
 body[data-single] .field:has([data-track="disc"]),
 body[data-single] [data-act="artistsAll"],
 body[data-single] #inspMain > .back { display: none; }
-body[data-single] .album-head { margin-bottom: 0; }
+body[data-single] .track .grip { visibility: hidden; }
+body[data-single] .tracks-head { margin-top: var(--s4); }
 @media (max-width: 899px) {
   /* On a phone the single's cover and its track fields share one screen. */
   body[data-single][data-view="album"] .inspector { display: block; padding-top: 0; }
@@ -482,9 +481,11 @@ body[data-single] [data-act="remove"] { display: none; } /* "Delete track" under
   body[data-single][data-view="album"] :is(.album, .album-head, .album-fields) { display: contents; }
   body[data-single][data-view="album"] .album > .back { order: 0; align-self: flex-start; }
   body[data-single][data-view="album"] .art-wrap { order: 1; margin: var(--s2) auto var(--s5); }
-  body[data-single][data-view="album"] .inspector { order: 2; padding: 0; }
-  body[data-single][data-view="album"] .album-fields > * { order: 3; }
-  body[data-single][data-view="album"] .album-tools { order: 4; margin-bottom: var(--s6); }
+  body[data-single][data-view="album"] .album-fields > * { order: 5; }
+  body[data-single][data-view="album"] .album-fields > :is(.album-title, .field-row:first-of-type) { order: 2; }
+  body[data-single][data-view="album"] :is(.tracks-head, .tracks) { order: 3; }
+  body[data-single][data-view="album"] .inspector { order: 4; padding: 0; margin-block: var(--s4); }
+  body[data-single][data-view="album"] .album-tools { order: 6; margin-bottom: var(--s6); }
   body[data-single][data-view="album"] #inspMain .pane-head { display: none; }
 }
 
